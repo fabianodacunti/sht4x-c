@@ -41,11 +41,18 @@ static void test_init_errors(void)
     CHECK(sht4x_init(&dev, &interfaces) == SHT4X_ERR_BUS);
     chip.fail_code = SHT4X_BUS_OK;
 
+    /* The chip takes the commands but never has the serial number ready: timeout. */
+    chip.busy_reads = 1000U;
+    CHECK(sht4x_init(&dev, &interfaces) == SHT4X_ERR_TIMEOUT);
+    CHECK(!dev.initialized);
+    chip.busy_reads = 0U;
+
     /* Repeating the init after the failures recovers the instance. */
     CHECK(sht4x_init(&dev, &interfaces) == SHT4X_OK);
+    CHECK(dev.chip_id == FAKE_SERIAL);
 }
 
-/** @brief The framing: the init resets the chip (a command is a call that only writes). */
+/** @brief The framing: a command and its answer are separate calls (the fake refuses a call that does both). */
 static void test_framing(void)
 {
     fake_chip_t chip = {0};
@@ -58,8 +65,8 @@ static void test_framing(void)
     fake_delay_reset();
     CHECK(sht4x_init(&dev, &interfaces) == SHT4X_OK);
     CHECK(chip.resets == 1U);
-    CHECK(chip.last_command == FAKE_CMD_SOFT_RESET);
-    CHECK(fake_delay_count() == 1U); /* The wait after the reset. */
+    CHECK(chip.last_command == FAKE_CMD_SERIAL);
+    CHECK(fake_delay_count() == 2U); /* The wait after the reset, and the one attempt that read the serial number. */
 }
 
 /* *****************************************************************************

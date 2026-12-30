@@ -114,6 +114,7 @@ typedef struct {
 typedef struct {
     sht4x_interfaces_t interfaces; /**< Copy of the platform functions. */
     bool initialized;              /**< True after a successful sht4x_init(); cleared by sht4x_deinit(). */
+    uint32_t chip_id;              /**< Serial number read from the chip at init. */
 } sht4x_t;
 
 /** @brief Facts about the library and the state of one instance. */
@@ -124,6 +125,7 @@ typedef struct {
     const char *chip_name;       /**< Name of the chip, for example "SHT4x". */
     /* Of the instance: valid only when initialized is true; zero otherwise. */
     bool initialized; /**< True after a successful sht4x_init(). */
+    uint32_t chip_id; /**< Serial number read from the chip at init; unique for each chip. */
 } sht4x_info_t;
 
 /* *****************************************************************************
@@ -136,8 +138,10 @@ typedef struct {
  * @param[in]  interfaces Platform functions; copied. Must not be NULL and must have every required member. It may
  *                        point to the interfaces already stored in dev.
  * @return SHT4X_OK on success, SHT4X_ERR_ARG for a null or incomplete argument, SHT4X_ERR_NOT_FOUND when the chip does
- *         not answer, SHT4X_ERR_BUS for a bus failure.
- * @note After a failure the instance stays not initialized. The init resets the chip (soft reset).
+ *         not answer, SHT4X_ERR_BUS for a bus failure, SHT4X_ERR_TIMEOUT when the serial number did not come,
+ *         SHT4X_ERR_CRC when the serial number has a wrong checksum.
+ * @note After a failure the instance stays not initialized. The init resets the chip (soft reset) and reads its serial
+ *       number, which is also the proof that a chip of this family is there: the SHT4x has no identification register.
  */
 SHT4X_NODISCARD sht4x_status_t sht4x_init(sht4x_t *dev, const sht4x_interfaces_t *interfaces);
 

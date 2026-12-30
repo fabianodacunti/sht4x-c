@@ -68,6 +68,34 @@ static void test_life_cycle(void)
     CHECK(!dev.initialized);
 }
 
+/** @brief The serial number is checked with the CRC (the vector of the datasheet: CRC of 0xBEEF is 0x92). */
+static void test_serial(void)
+{
+    fake_chip_t chip = {0};
+    sht4x_t dev = {0};
+    sht4x_info_t info = {0};
+    sht4x_interfaces_t interfaces = {0};
+
+    fake_chip_init(&chip);
+    interfaces = fake_chip_base_interfaces(&chip);
+
+    CHECK(fake_crc8((const uint8_t[]){0xBEU, 0xEFU}) == 0x92U);
+
+    const uint8_t beef[FAKE_ANSWER_LENGTH] = {0xBEU, 0xEFU, 0x92U, 0xBEU, 0xEFU, 0x92U};
+
+    memcpy(chip.serial, beef, sizeof(beef));
+    CHECK(sht4x_init(&dev, &interfaces) == SHT4X_OK);
+    CHECK(dev.chip_id == 0xBEEFBEEFUL);
+
+    /* A wrong CRC on the second word: the init fails, and the instance shows "not initialized". */
+    chip.serial[5] = 0x00U;
+    CHECK(sht4x_init(&dev, &interfaces) == SHT4X_ERR_CRC);
+    CHECK(!dev.initialized);
+    CHECK(sht4x_get_info(&dev, &info) == SHT4X_OK);
+    CHECK(!info.initialized);
+    CHECK(info.chip_id == 0U);
+}
+
 /** @brief The information works before the init, after a failed init and after a good one. */
 static void test_info(void)
 {
@@ -93,12 +121,14 @@ static void test_info(void)
     CHECK(sht4x_init(&dev, &interfaces) == SHT4X_ERR_NOT_FOUND);
     CHECK(sht4x_get_info(&dev, &info) == SHT4X_OK);
     CHECK(!info.initialized);
+    CHECK(info.chip_id == 0U);
     chip.nack = false;
 
     /* After the init, with the serial number read from the chip. */
     CHECK(sht4x_init(&dev, &interfaces) == SHT4X_OK);
     CHECK(sht4x_get_info(&dev, &info) == SHT4X_OK);
     CHECK(info.initialized);
+    CHECK(info.chip_id == FAKE_SERIAL);
 }
 
 /** @brief Every status has a name, and the version text can be joined to other strings. */
@@ -120,6 +150,7 @@ int main(void)
 {
     test_arguments();
     test_life_cycle();
+    test_serial();
     test_info();
     test_names();
     return check_report("test_base");
