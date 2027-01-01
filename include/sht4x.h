@@ -15,6 +15,83 @@
  * @copyright SPDX-License-Identifier: MIT
  ******************************************************************************/
 
+/**
+ * @defgroup sht4x_contract Contract of the sht4x library
+ *
+ * - Bus: I2C only; the i2c_transfer member of sht4x_interfaces_t is required.
+ * - I2C transfer function (i2c_transfer, of type sht4x_transfer_fn):
+ *   - The chip has no registers and no write-then-read transaction: a command is one call that only writes one byte
+ *     (tx_length 1, rx_length 0), and an answer is one call that only reads (tx_length 0, rx_length above zero).
+ *   - OK only if every byte was transferred; from 1 to N bytes per call.
+ *   - The chip answers with a NACK to the address of a read while it is still measuring (datasheet 4.1); the transfer
+ *     function reports it as SHT4X_BUS_ERR_NACK and the library takes it as "not ready yet" for a read, and as "not
+ *     found" for a command.
+ *   - The I2C address is inside the context (adapter side). Possible addresses: SHT4X_I2C_ADDR_DEFAULT,
+ *     SHT4X_I2C_ADDR_ALT1 and SHT4X_I2C_ADDR_ALT2, which depend on the part number. Fastest clock: SHT4X_I2C_MAX_HZ.
+ * - Largest transaction: 1 byte sent, or 6 bytes read, per call; the adapter must accept at least these sizes.
+ * - Error codes: the convention of SHT4X_BUS_* below, defined in this header. A NACK to a command is reported as
+ *   SHT4X_ERR_NOT_FOUND, any other bus problem as SHT4X_ERR_BUS, and an answer with a wrong CRC as SHT4X_ERR_CRC.
+ * - Interfaces: delay_ms is required and so is i2c_transfer; a null required pointer makes sht4x_init() return
+ *   SHT4X_ERR_ARG. There are no optional members.
+ * - Context: the same for every call, may be NULL, owned by the caller and alive until sht4x_deinit().
+ * - Timeout: unit ms; SHT4X_TIMEOUT_DEFAULT_MS = 20, which covers the longest measurement (high precision, 8.3 ms,
+ *   datasheet table 5); it measures the wait for the measurement, not the bus, and it is counted in checks, each one
+ *   after a delay_ms() call; maximum blocking time: sht4x_read() up to the timeout, sht4x_init() up to 11 ms (the
+ *   reset and the serial number), and the other functions only the bus time.
+ * - Tasks: one task per instance; different instances are independent if the adapter serializes the bus.
+ * - Life cycle: the caller zeroes the instance (sht4x_t dev = {0};); sht4x_init() does I/O, zeroes it again, works with
+ *   the chip in any state and may be repeated, also with the interfaces stored in the instance (it is the recovery);
+ *   sht4x_deinit() only clears the instance, because the chip is idle between measurements, and it does not close
+ *   the bus.
+ * - Results: fields with unit and range; sht4x_read() delivers the result in the parameter and stores it; the
+ *   accessors return the value of the last read if it worked, NaN otherwise; sht4x_has_valid_data() tells
+ *   whether the last read worked; the age is up to the application. The humidity is limited to 0 to 100 %RH, as the
+ *   datasheet advises (4.6); the temperature is not limited.
+ * - delay_ms: required because this library waits; takes no context; it must wait at least the time asked
+ *   (rounding up to the platform tick), may block or yield to an RTOS, and the timeout of sht4x_read() relies on it.
+ * - Example: below (the same as examples/esp_idf/main/main.c); the only dependency of the library is C99.
+ *
+ * @par Example
+ * @code
+ * #include <stdio.h>
+ *
+ * #include "adapter.h"
+ * #include "sht4x.h"
+ *
+ * void app_main(void)
+ * {
+ *     i2c_master_bus_config_t bus_config = {
+ *         .i2c_port = I2C_NUM_0,
+ *         .sda_io_num = GPIO_NUM_8,
+ *         .scl_io_num = GPIO_NUM_9,
+ *         .clk_source = I2C_CLK_SRC_DEFAULT,
+ *         .glitch_ignore_cnt = 7,
+ *         .flags.enable_internal_pullup = true,
+ *     };
+ *     i2c_master_bus_handle_t i2c_bus = NULL;
+ *     adapter_i2c_t bus = {0};
+ *     sht4x_t dev = {0};
+ *     sht4x_data_t data = {0};
+ *
+ *     if (i2c_new_master_bus(&bus_config, &i2c_bus) != ESP_OK ||
+ *         adapter_i2c_init(&bus, i2c_bus, SHT4X_I2C_ADDR_DEFAULT, 400000U, ADAPTER_I2C_TIMEOUT_DEFAULT_MS) != ESP_OK) {
+ *         printf("bus not created\n");
+ *         return;
+ *     }
+ *
+ *     sht4x_interfaces_t interfaces = {ADAPTER_I2C_INTERFACES(&bus), .delay_ms = adapter_delay_ms};
+ *
+ *     if (sht4x_init(&dev, &interfaces) != SHT4X_OK) {
+ *         printf("chip not found\n");
+ *         return;
+ *     }
+ *     if (sht4x_read(&dev, &data, SHT4X_TIMEOUT_DEFAULT) == SHT4X_OK) {
+ *         printf("%.2f C, %.1f %%RH\n", (double)data.temperature_c, (double)data.humidity_rh);
+ *     }
+ * }
+ * @endcode
+ */
+
 #ifndef SHT4X_H
 #define SHT4X_H
 

@@ -1,0 +1,7 @@
+# Manifest of the ESP-IDF component. The version is the same as SHT4X_VERSION_STRING and as the tag of the repository.
+version: "0.1.0"
+description: "Portable C99 driver for the Sensirion SHT4x temperature and humidity sensors, on I2C."
+url: "https://github.com/fabianodacunti/sht4x-c"
+license: "MIT"
+dependencies:
+  idf: ">=6.1"
