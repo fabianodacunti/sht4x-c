@@ -69,6 +69,11 @@ extern "C" {
 /** @brief Fastest I2C clock the chip accepts, in Hz: fast mode plus, 1 MHz (datasheet 4.1). */
 #define SHT4X_I2C_MAX_HZ (1000000U)
 
+/** @brief Pass as timeout_ms to sht4x_read() to use the default timeout of the library. */
+#define SHT4X_TIMEOUT_DEFAULT (0U)
+/** @brief Default timeout used when SHT4X_TIMEOUT_DEFAULT is passed, in ms: the longest measurement plus a margin. */
+#define SHT4X_TIMEOUT_DEFAULT_MS (20U)
+
 /* *****************************************************************************
  * Public Types
  ******************************************************************************/
@@ -110,11 +115,19 @@ typedef struct {
     sht4x_transfer_fn i2c_transfer; /**< I2C transaction; required. */
 } sht4x_interfaces_t;
 
+/** @brief Result of one measurement. */
+typedef struct {
+    float temperature_c; /**< Temperature, in degrees Celsius; the chip measures from -40 to 125. */
+    float humidity_rh;   /**< Relative humidity, in %RH, limited to 0 to 100. */
+} sht4x_data_t;
+
 /** @brief One instance of the library, for one chip. Zero it where it is declared: sht4x_t dev = {0}; */
 typedef struct {
     sht4x_interfaces_t interfaces; /**< Copy of the platform functions. */
     bool initialized;              /**< True after a successful sht4x_init(); cleared by sht4x_deinit(). */
     uint32_t chip_id;              /**< Serial number read from the chip at init. */
+    sht4x_data_t data;             /**< Result of the last read; meaningful only while data_valid is true. */
+    bool data_valid;               /**< True when the last read succeeded; cleared when a new read starts. */
 } sht4x_t;
 
 /** @brief Facts about the library and the state of one instance. */
@@ -152,6 +165,44 @@ SHT4X_NODISCARD sht4x_status_t sht4x_init(sht4x_t *dev, const sht4x_interfaces_t
  * @note The chip is not touched, because it is idle between measurements. The bus is not closed.
  */
 SHT4X_NODISCARD sht4x_status_t sht4x_deinit(sht4x_t *dev);
+
+/**
+ * @brief Measures the temperature and the humidity with high precision and waits for the result.
+ * @param[in,out] dev        Initialized instance. Must not be NULL.
+ * @param[out]    data       Receives the result only when the whole read succeeded. Must not be NULL.
+ * @param[in]     timeout_ms Limit of the wait for the measurement, in ms, or SHT4X_TIMEOUT_DEFAULT.
+ * @return SHT4X_OK on success, SHT4X_ERR_ARG, SHT4X_ERR_NOT_INIT, SHT4X_ERR_NOT_FOUND (NACK to the command),
+ *         SHT4X_ERR_BUS, SHT4X_ERR_CRC or SHT4X_ERR_TIMEOUT when the chip did not finish in time.
+ * @note It blocks for up to timeout_ms. A failed read invalidates the stored result and leaves data untouched. The
+ *       measurement takes 6.9 ms typical and 8.3 ms at most (datasheet table 5).
+ */
+SHT4X_NODISCARD sht4x_status_t sht4x_read(sht4x_t *dev, sht4x_data_t *data, uint32_t timeout_ms);
+
+/**
+ * @brief Tells whether the last sht4x_read() succeeded, so that the stored result is valid.
+ * @param[in] dev Instance to ask.
+ * @return true if the most recent sht4x_read() since sht4x_init() returned SHT4X_OK; false if it failed, if no read
+ *         was done yet, or for a null or not initialized instance.
+ */
+bool sht4x_has_valid_data(const sht4x_t *dev);
+
+/**
+ * @brief Temperature of the last read, in degrees Celsius.
+ * @param[in] dev Instance to ask.
+ * @return The temperature, or NaN when sht4x_has_valid_data() is false. The age of the value is up to the
+ *         application, which timestamps its reads.
+ * @note Do not build with -ffast-math (NaN would stop working).
+ */
+float sht4x_get_temperature_c(const sht4x_t *dev);
+
+/**
+ * @brief Relative humidity of the last read, in %RH.
+ * @param[in] dev Instance to ask.
+ * @return The humidity from 0 to 100, or NaN when sht4x_has_valid_data() is false. The age of the value is up to the
+ *         application, which timestamps its reads.
+ * @note Do not build with -ffast-math (NaN would stop working).
+ */
+float sht4x_get_humidity_rh(const sht4x_t *dev);
 
 /**
  * @brief Fills a structure with facts about the library and the state of the instance.

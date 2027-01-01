@@ -18,6 +18,7 @@
  ******************************************************************************/
 #include "sht4x.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -43,6 +44,9 @@
 /** @brief Name of the chip; no parentheses, so it can be joined to other strings. */
 #define SHT4X_CHIP_NAME "SHT4x"
 
+/** @brief Command that measures the temperature and the humidity with high precision (datasheet table 8). */
+#define SHT4X_CMD_MEASURE_HIGH (0xFDU)
+
 /** @brief Command that reads the serial number (datasheet 4.7). */
 #define SHT4X_CMD_SERIAL (0x89U)
 
@@ -66,6 +70,9 @@
 
 /** @brief Initial value of the CRC-8 of the chip. */
 #define SHT4X_CRC_INIT (0xFFU)
+
+/** @brief Number of values of a 16-bit signal minus one, the divisor of the conversion (datasheet 4.6). */
+#define SHT4X_SIGNAL_MAX (65535.0f)
 
 /* *****************************************************************************
  * Private Functions
@@ -222,6 +229,48 @@ static sht4x_status_t identify_chip(sht4x_t *dev)
     return SHT4X_OK;
 }
 
+/**
+ * @brief Converts an answer of a measurement to the units of sht4x_data_t (datasheet 4.6).
+ * @param[in]  answer The six bytes of the answer: temperature word, CRC, humidity word, CRC.
+ * @param[out] out    Receives the temperature and the humidity.
+ */
+static void convert_answer(const uint8_t *answer, sht4x_data_t *out)
+{
+    float temperature = -45.0f + ((175.0f * (float)word_value(&answer[0])) / SHT4X_SIGNAL_MAX);
+    float humidity = -6.0f + ((125.0f * (float)word_value(&answer[SHT4X_WORD_LENGTH])) / SHT4X_SIGNAL_MAX);
+
+    /* The formula can give values outside of the physical range; the datasheet advises limiting the humidity. */
+    if (humidity < 0.0f) {
+        humidity = 0.0f;
+    }
+    if (humidity > 100.0f) {
+        humidity = 100.0f;
+    }
+
+    out->temperature_c = temperature;
+    out->humidity_rh = humidity;
+}
+
+/**
+ * @brief Starts a measurement and tries to read the result until it arrives or the attempts run out.
+ * @param[in]  dev      Initialized instance.
+ * @param[out] out      Receives the result only when SHT4X_OK is returned.
+ * @param[in]  attempts Number of attempts to read, each one after SHT4X_POLL_MS.
+ * @return SHT4X_OK, SHT4X_ERR_NOT_FOUND (NACK to the command), SHT4X_ERR_BUS, SHT4X_ERR_CRC or SHT4X_ERR_TIMEOUT.
+ */
+static sht4x_status_t measure(const sht4x_t *dev, sht4x_data_t *out, uint32_t attempts)
+{
+    uint8_t answer[SHT4X_ANSWER_LENGTH] = {0};
+    sht4x_status_t status = exchange(dev, SHT4X_CMD_MEASURE_HIGH, answer, attempts);
+
+    if (status != SHT4X_OK) {
+        return status;
+    }
+
+    convert_answer(answer, out);
+    return SHT4X_OK;
+}
+
 /* *****************************************************************************
  * Public Functions
  ******************************************************************************/
@@ -259,6 +308,59 @@ sht4x_status_t sht4x_deinit(sht4x_t *dev)
     /* The chip is idle between measurements, so there is nothing to put at rest. */
     memset(dev, 0, sizeof(*dev));
     return SHT4X_OK;
+}
+
+sht4x_status_t sht4x_read(sht4x_t *dev, sht4x_data_t *data, uint32_t timeout_ms)
+{
+    if (dev == NULL || data == NULL) {
+        return SHT4X_ERR_ARG;
+    }
+    if (!dev->initialized) {
+        return SHT4X_ERR_NOT_INIT;
+    }
+
+    /* The previous result stops counting as soon as a new read starts. */
+    dev->data_valid = false;
+
+    /* The timeout is the wait for the measurement, converted to a number of attempts. It rounds up, so the wait is
+     * never shorter than asked. */
+    uint32_t limit_ms = (timeout_ms == SHT4X_TIMEOUT_DEFAULT) ? SHT4X_TIMEOUT_DEFAULT_MS : timeout_ms;
+    uint32_t attempts = limit_ms / SHT4X_POLL_MS;
+    sht4x_data_t local = {0};
+
+    if ((limit_ms % SHT4X_POLL_MS) != 0U) {
+        ++attempts;
+    }
+
+    sht4x_status_t status = measure(dev, &local, attempts);
+
+    if (status != SHT4X_OK) {
+        return status;
+    }
+
+    /* All or nothing: the result is stored and returned only when the whole read worked. */
+    dev->data = local;
+    dev->data_valid = true;
+    *data = local;
+    return SHT4X_OK;
+}
+
+bool sht4x_has_valid_data(const sht4x_t *dev)
+{
+    /* True only for an initialized instance whose last read worked. */
+    return (dev != NULL) && dev->initialized && dev->data_valid;
+}
+
+float sht4x_get_temperature_c(const sht4x_t *dev)
+{
+    /* NaN, and not zero, tells "no valid data" apart from a real reading. */
+    return sht4x_has_valid_data(dev) ? dev->data.temperature_c : NAN;
+}
+
+float sht4x_get_humidity_rh(const sht4x_t *dev)
+{
+    /* NaN, and not zero, tells "no valid data" apart from a real reading. */
+    return sht4x_has_valid_data(dev) ? dev->data.humidity_rh : NAN;
 }
 
 sht4x_status_t sht4x_get_info(const sht4x_t *dev, sht4x_info_t *info)
